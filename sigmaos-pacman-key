@@ -196,7 +196,16 @@ cmd_verify() {
 
     info "Verifying package: $package"
 
-    if pacman -Qip "$package" >/dev/null 2>&1; then
+    # Check for signature file
+    local sigfile="${package}.sig"
+    if [[ ! -f "$sigfile" ]]; then
+        warn "Signature file not found: $sigfile"
+        warn "Verification requires both package and .sig file"
+        exit 1
+    fi
+
+    # Use gpg to verify the signature against the pacman keyring
+    if gpg --homedir /etc/pacman.d/gnupg --verify "$sigfile" "$package" >/dev/null 2>&1; then
         success "Package signature is valid"
     else
         err "Package signature verification failed"
