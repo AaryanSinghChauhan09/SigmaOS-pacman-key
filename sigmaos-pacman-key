@@ -2,29 +2,28 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # sigmaos-pacman-key - GPG key management for pacman packages
 #
-# Inspired by Arch Linux pacman-key (pacman-contrib)
+# SigmaOS-native implementation using gpg(1) directly against the
+# SigmaOS pacman keyring. No dependency on external package-manager
+# tooling.
 #
 # Usage: sigmaos-pacman-key <command> [options]
 #
 # Commands:
-#   init         Initialize pacman keyring
-#   populate     Populate keyring from Arch Linux keys
+#   init         Initialize the pacman keyring
+#   populate     Import keys from a keyring directory or tarball
 #   list         List keys in keyring
-#   add          Add a key to keyring
-#   remove       Remove a key from keyring
-#   refresh      Refresh keys from keyservers
-#   verify       Verify package signatures
+#   add          Import an ASCII-armored or binary key file
+#   remove       Delete a key by keyid/fingerprint
+#   refresh      Refresh keys from configured keyservers
+#   verify       Verify detached signatures / package signatures
 
 set -euo pipefail
 
 RED='\033[0;31m'
 GREEN='\033[0;32m'
 YELLOW='\033[1;33m'
-BLUE='\033[0;34m'
 CYAN='\033[0;36m'
-MAGENTA='\033[0;35m'
 RESET='\033[0m'
-BOLD='\033[1m'
 
 info()    { echo -e "${CYAN}[pacman-key]${RESET} $*"; }
 success() { echo -e "${GREEN}[pacman-key]${RESET} $*"; }
@@ -39,189 +38,139 @@ Usage: sigmaos-pacman-key <command> [options]
 
 Commands:
   init         Initialize pacman keyring
-  populate     Populate keyring from Arch Linux keys
+  populate     Import keys from a keyring directory or .tar.gz
   list         List keys in keyring
-  add          Add a key to keyring
-  remove       Remove a key from keyring
-  refresh      Refresh keys from keyservers
-  verify       Verify package signatures
+  add <file>   Import an ASCII-armored or binary key file
+  remove <id>  Delete a key by keyid or fingerprint
+  refresh      Refresh keys from SIGMAOS_KEYSERVER (default hkps://keys.openpgp.org)
+  verify <file> [<sig>]   Verify a signature (detached sig optional)
   help         Show this help
 
-Examples:
-  sigmaos-pacman-key init
-  sigmaos-pacman-key populate
-  sigmaos-pacman-key list
-  sigmaos-pacman-key add <keyid>
-  sigmaos-pacman-key remove <keyid>
-  sigmaos-pacman-key refresh
-  sigmaos-pacman-key verify /path/to/package.pkg.tar.zst
+Environment:
+  SIGMAOS_PACMAN_GNUPGHOME   Keyring dir (default /etc/sigmaos/pacman.d/gnupg)
+  SIGMAOS_KEYSERVER          Keyserver for refresh (default hkps://keys.openpgp.org)
+  SIGMAOS_KEYRING_SRC        Populate source dir/tarball
 
-This tool manages GPG keys for pacman package verification,
-similar to Arch's pacman-key.
+Examples:
+  sudo sigmaos-pacman-key init
+  sudo sigmaos-pacman-key populate /usr/share/sigmaos-keyring
+  sigmaos-pacman-key list
+  sigmaos-pacman-key verify foo-1.0-1-x86_64.pkg.tar.zst{,.sig}
 EOF
 }
 
-# Check if pacman-key is available
-check_pacman_key() {
-    if ! command -v pacman-key >/dev/null 2>&1; then
-        err "pacman-key not found"
-        err "Install with: sudo pacman -S pacman-contrib"
+GNUPGHOME="${SIGMAOS_PACMAN_GNUPGHOME:-/etc/sigmaos/pacman.d/gnupg}"
+KEYSERVER="${SIGMAOS_KEYSERVER:-hkps://keys.openpgp.org}"
+
+check_gpg() {
+    if ! command -v gpg >/dev/null 2>&1; then
+        err "gpg not found — install gnupg"
         exit 1
     fi
 }
 
-# Initialize keyring
+gpg_common() {
+    gpg --homedir "$GNUPGHOME" --batch --no-tty --yes "$@"
+}
+
 cmd_init() {
-    check_pacman_key
-
-    info "Initializing pacman keyring..."
-
-    if sudo pacman-key --init; then
-        success "Keyring initialized"
-    else
-        err "Failed to initialize keyring"
-        exit 1
+    check_gpg
+    if [[ -f "$GNUPGHOME/pubring.kbx" || -d "$GNUPGHOME/private-keys-v1.d" ]]; then
+        warn "keyring already exists at $GNUPGHOME"
+        return 0
     fi
+    info "Initializing pacman keyring at $GNUPGHOME..."
+    mkdir -p "$GNUPGHOME"
+    chmod 700 "$GNUPGHOME"
+    # Create the keyring and a ownertrust file so gpg treats it as a
+    # managed keyring rather than an interactive one.
+    gpg_common --list-keys >/dev/null 2>&1 || true
+    # Trust model: ultimately trust nothing by default; packages keys
+    # are trusted via the margin/ownertrust db populated by `populate`.
+    touch "$GNUPGHOME/trustdb.gpg" 2>/dev/null || true
+    success "Keyring initialized"
 }
 
-# Populate keyring
 cmd_populate() {
-    check_pacman_key
-
-    info "Populating keyring from Arch Linux keys..."
-
-    if sudo pacman-key --populate archlinux; then
-        success "Keyring populated"
-    else
-        err "Failed to populate keyring"
-        exit 1
+    check_gpg
+    local src="${1:-${SIGMAOS_KEYRING_SRC:-}}"
+    if [[ -z "$src" ]]; then
+        err "usage: sigmaos-pacman-key populate <keyring-dir|keyring.tar.gz>"
+        exit 2
     fi
+    cmd_init
+    info "Importing keys from $src..."
+    local count=0
+    if [[ -d "$src" ]]; then
+        while IFS= read -r -d '' f; do
+            gpg_common --import "$f" >/dev/null 2>&1 && count=$((count + 1)) || warn "skipped $f"
+        done < <(find "$src" -type f \( -name '*.asc' -o -name '*.gpg' -o -name '*.key' \) -print0)
+    elif [[ -f "$src" && "$src" == *.tar.gz ]]; then
+        local tmp; tmp="$(mktemp -d)"
+        tar -xzf "$src" -C "$tmp"
+        while IFS= read -r -d '' f; do
+            gpg_common --import "$f" >/dev/null 2>&1 && count=$((count + 1)) || warn "skipped $f"
+        done < <(find "$tmp" -type f \( -name '*.asc' -o -name '*.gpg' -o -name '*.key' \) -print0)
+        rm -rf "$tmp"
+    else
+        err "populate source must be a directory or .tar.gz: $src"
+        exit 2
+    fi
+    success "Imported $count key(s)"
 }
 
-# List keys
 cmd_list() {
-    check_pacman_key
-
-    info "Keys in pacman keyring:"
-    echo "---"
-
-    sudo pacman-key --list-keys 2>/dev/null | head -50
-
-    local count=$(sudo pacman-key --list-keys 2>/dev/null | grep -c "^pub" || echo 0)
-    echo "---"
-    info "Total: $count keys"
+    check_gpg
+    gpg_common --list-keys
 }
 
-# Add key
 cmd_add() {
-    local keyid="$1"
-
-    if [[ -z "$keyid" ]]; then
-        err "Key ID required"
-        usage
-        exit 2
-    fi
-
-    check_pacman_key
-
-    info "Adding key: $keyid"
-
-    if sudo pacman-key --recv-keys "$keyid"; then
-        success "Key added: $keyid"
-    else
-        err "Failed to add key: $keyid"
-        exit 1
-    fi
+    check_gpg
+    local file="${1:?usage: sigmaos-pacman-key add <key-file>}"
+    [[ -f "$file" ]] || { err "not a file: $file"; exit 2; }
+    cmd_init
+    gpg_common --import "$file"
+    success "Imported $file"
 }
 
-# Remove key
 cmd_remove() {
-    local keyid="$1"
-
-    if [[ -z "$keyid" ]]; then
-        err "Key ID required"
-        usage
-        exit 2
-    fi
-
-    check_pacman_key
-
-    warn "Removing key: $keyid"
-    read -p "Are you sure? [y/N] " -n 1 -r
-    echo ""
-
-    if [[ ! $REPLY =~ ^[Yy]$ ]]; then
-        info "Remove cancelled"
-        exit 0
-    fi
-
-    if sudo pacman-key --delete "$keyid"; then
-        success "Key removed: $keyid"
-    else
-        err "Failed to remove key: $keyid"
-        exit 1
-    fi
+    check_gpg
+    local id="${1:?usage: sigmaos-pacman-key remove <keyid|fingerprint>}"
+    gpg_common --batch --yes --delete-keys "$id"
+    success "Removed $id"
 }
 
-# Refresh keys
 cmd_refresh() {
-    check_pacman_key
-
-    info "Refreshing keys from keyservers..."
-
-    if sudo pacman-key --refresh-keys; then
-        success "Keys refreshed"
-    else
-        err "Failed to refresh keys"
-        exit 1
-    fi
+    check_gpg
+    info "Refreshing keys from $KEYSERVER..."
+    gpg_common --keyserver "$KEYSERVER" --refresh-keys
+    success "Keyring refreshed"
 }
 
-# Verify package
 cmd_verify() {
-    local package="$1"
-
-    if [[ -z "$package" ]]; then
-        err "Package path required"
-        usage
-        exit 2
+    check_gpg
+    local file="${1:?usage: sigmaos-pacman-key verify <file> [<sig>]}"
+    local sig="${2:-$file.sig}"
+    if [[ ! -f "$file" ]]; then
+        err "file not found: $file"; exit 2
     fi
-
-    if [[ ! -f "$package" ]]; then
-        err "Package not found: $package"
-        exit 1
-    fi
-
-    check_pacman_key
-
-    info "Verifying package: $package"
-
-    # Check for signature file
-    local sigfile="${package}.sig"
-    if [[ ! -f "$sigfile" ]]; then
-        warn "Signature file not found: $sigfile"
-        warn "Verification requires both package and .sig file"
-        exit 1
-    fi
-
-    # Use gpg to verify the signature against the pacman keyring
-    if gpg --homedir /etc/pacman.d/gnupg --verify "$sigfile" "$package" >/dev/null 2>&1; then
-        success "Package signature is valid"
+    if [[ -f "$sig" ]]; then
+        # Detached signature
+        gpg_common --verify "$sig" "$file"
     else
-        err "Package signature verification failed"
-        exit 1
+        # Embedded signature (e.g. .sig appended) or cleartext
+        gpg_common --verify "$file"
     fi
 }
 
-# Main
 case "${1:-help}" in
-    init)     cmd_init ;;
-    populate) cmd_populate ;;
-    list)     cmd_list ;;
+    init)     shift; cmd_init "$@" ;;
+    populate) shift; cmd_populate "$@" ;;
+    list|ls)  shift; cmd_list "$@" ;;
     add)      shift; cmd_add "$@" ;;
-    remove)   shift; cmd_remove "$@" ;;
-    refresh)  cmd_refresh ;;
+    remove|rm) shift; cmd_remove "$@" ;;
+    refresh)  shift; cmd_refresh "$@" ;;
     verify)   shift; cmd_verify "$@" ;;
-    help|--help|-h) usage ;;
-    *) echo "Unknown command: $1" >&2; usage; exit 1 ;;
+    help|-h|--help) usage ;;
+    *) err "unknown command: $1"; usage; exit 2 ;;
 esac
