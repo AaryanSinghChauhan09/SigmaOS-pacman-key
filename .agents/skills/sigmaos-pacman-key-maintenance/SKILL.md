@@ -1,6 +1,6 @@
 ---
 name: sigmaos-pacman-key-maintenance
-description: Maintain SigmaOS-pacman-key (sigmaos): GPG key management for pacman packages. Initialize keyring, manage keys, and verify package signatures. Inspired by Arch Linux pacman-key.
+description: "Maintain SigmaOS-pacman-key (sigmaos): GPG key management for pacman packages. Initialize keyring, manage keys, and verify package signatures. Inspired by Arch Linux pacman-key."
 ---
 
 # SigmaOS-pacman-key Maintenance & Parity Skill
