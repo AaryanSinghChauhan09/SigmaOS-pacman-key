@@ -4,7 +4,7 @@ GPG key management for pacman packages. Initialize keyring, manage keys, and ver
 
 ## Overview
 
-`SigmaOS-pacman-key` is a SigmaOS component repository. It follows the fleet-wide
+`SigmaOS-pacman-key` — GPG key management for pacman packages. Initialize keyring, manage keys, and verify package signatures. Inspired by Arch Linux pacman-key. It follows the fleet-wide
 engineering principles: single responsibility, fail-fast errors, secure
 defaults, AAA-tested code, and SigmaOS identity only.
 
