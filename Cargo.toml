@@ -3,7 +3,7 @@ name = "sigmaos-pacman-key"
 version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
-description = "SigmaOS component: SigmaOS-pacman-key"
+description = "GPG key management for pacman packages. Initialize keyring, manage keys, and verify package signatures. Inspired by Arch Linux pacman-key."
 [[bin]]
 name = "sigmaos-pacman-key"
 path = "src/main.rs"
