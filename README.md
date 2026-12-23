@@ -26,6 +26,12 @@ GPG key management for pacman packages. Inspired by Arch Linux `pacman-key` from
 
 - `populate/add/remove/refresh`
 
+## What's next
+
+- Declared next milestone: Integration with sigmaos-update
+- Regression-watch: keep parity audits green, respond to fleet issues, and document behavior changes in `wiki/`.
+- Agent entry points: `AGENTS.md` (rules), `STATUS.md` (current state + fleet connections), `COMPONENT.toml` (contract), `wiki/` (full docs).
+
 ## See Also
 
 - [SigmaOS](https://github.com/AaryanSinghChauhan09/SigmaOS) — fleet connector & registry
