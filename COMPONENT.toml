@@ -8,6 +8,7 @@ kind = "package_manager"
 version = "0.1.0"
 format = "bash"
 id = "sigmaos-pacman-key"
+language = "shell"
 license = "GPL-3.0-or-later"
 description = "GPG key management for pacman packages. Initialize keyring, manage keys, and verify package signatures. Inspired by Arch Linux pacman-key."
 
