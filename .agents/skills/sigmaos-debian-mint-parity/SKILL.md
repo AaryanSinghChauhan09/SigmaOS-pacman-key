@@ -1,6 +1,6 @@
 ---
 name: sigmaos-debian-mint-parity
-description: Debian trixie and Linux Mint parity rules for SigmaOS-pacman-key (sigmaos, Rust).
+description: Debian trixie and Linux Mint parity rules for SigmaOS-pacman-key (sigmaos, Shell).
 ---
 
 # SigmaOS-pacman-key — Debian & Linux Mint Parity Skill
